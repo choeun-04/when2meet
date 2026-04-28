@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>우리 언제 만나? - 실시간 약속 잡기</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
+        body { font-family: 'Pretendard', sans-serif; background-color: #f3f4f6; }
+        .date-cell { transition: all 0.2s ease; cursor: pointer; }
+        .date-cell:not(.submitted):hover { background-color: #f9fafb; transform: translateY(-1px); }
+        .selected-date { border: 2px solid #3b82f6; background-color: #eff6ff; }
+        .crown-icon { font-size: 1.1rem; vertical-align: middle; }
+        
+        @keyframes popIn {
+            0% { transform: scale(0.9); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .modal-animate { animation: popIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+
+    <!-- [설정 알림창] 설정이 완료되었다면 이 창은 뜨지 않습니다 -->
+    <div id="setupNotice" class="hidden fixed inset-0 bg-white z-[100] flex items-center justify-center p-6 text-center">
+        <div class="max-w-md p-8 bg-red-50 rounded-3xl border-2 border-red-100">
+            <div class="text-6xl mb-4 text-red-500">⚙️</div>
+            <h2 class="text-2xl font-bold text-red-700 mb-4">마지막 설정 확인!</h2>
+            <p class="text-gray-600 mb-6 leading-relaxed">
+                파일을 열었는데 이 창이 보인다면,<br>
+                코드의 <b>120번 줄</b>에 본인의 Firebase 설정값을<br>
+                아직 넣지 않으신 거예요! 설정을 완료해 주세요.
+            </p>
+            <button onclick="document.getElementById('setupNotice').remove()" class="px-6 py-2 bg-white border border-red-200 rounded-full text-red-400 text-sm hover:bg-red-100 transition">UI 먼저 구경하기</button>
+        </div>
+    </div>
+
+    <!-- [1] 초기 로비 화면 (방 만들기 / 코드 입장) -->
+    <div id="createMode" class="bg-white p-8 rounded-3xl shadow-2xl w-full max-w-md text-center hidden border border-gray-100">
+        <div class="mb-8">
+            <span class="text-5xl">📅</span>
+            <h1 class="text-3xl font-black mt-4 text-gray-800">우리 언제 만나?</h1>
+            <p class="text-gray-400 mt-2">친구들과 가장 빠른 날짜를 찾아보세요</p>
+        </div>
+        
+        <div class="space-y-4">
+            <input type="text" id="newRoomName" placeholder="모임의 이름 (예: 동창회)" class="w-full px-5 py-4 bg-gray-50 border-0 rounded-2xl focus:ring-2 focus:ring-blue-500 text-lg transition-all outline-none">
+            <button onclick="createNewRoom()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-2xl transition duration-300 text-lg shadow-lg transform active:scale-95">모임 방 만들기</button>
+            <p id="createError" class="text-red-500 text-sm font-medium hidden"></p>
+        </div>
+
+        <div class="mt-10 pt-8 border-t border-gray-100">
+            <p class="text-sm text-gray-400 mb-4">초대받으셨나요? 방 코드로 입장하세요</p>
+            <div class="flex gap-2">
+                <input type="text" id="joinRoomId" placeholder="방 코드" class="w-full px-5 py-3 bg-gray-50 border-0 rounded-xl focus:ring-2 focus:ring-gray-300 outline-none">
+                <button onclick="joinRoom()" class="bg-gray-800 hover:bg-gray-900 text-white font-bold py-3 px-6 rounded-xl shadow-md transition transform active:scale-95">입장</button>
+            </div>
+            <p id="joinError" class="text-red-500 text-sm mt-2 hidden"></p>
+        </div>
+    </div>
+
+    <!-- [2] 약속 잡기/투표 화면 -->
+    <div id="voteMode" class="bg-white p-6 rounded-3xl shadow-xl w-full max-w-3xl hidden border border-gray-50">
+        <!-- 상단 헤더 -->
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 border-b border-gray-50 pb-6 gap-6">
+            <div class="text-left">
+                <h2 id="roomTitle" class="text-3xl font-black text-gray-800 tracking-tight">모임 정보 로딩 중...</h2>
+                <p id="roomSubtitle" class="text-gray-400 text-sm mt-1">내가 가능한 날짜를 모두 클릭해 주세요!</p>
+            </div>
+            <div class="flex gap-2 w-full md:w-auto">
+                <button onclick="goToHome()" class="flex-1 md:flex-none bg-gray-50 hover:bg-gray-100 text-gray-600 font-bold py-3 px-5 rounded-2xl transition border border-gray-100 flex items-center justify-center gap-2">🏠 홈</button>
+                <button onclick="copyInviteCode()" class="flex-1 md:flex-none bg-blue-50 hover:bg-blue-100 text-blue-600 font-bold py-3 px-5 rounded-2xl transition border border-blue-100 flex items-center justify-center gap-2">🔗 코드 복사</button>
+            </div>
+        </div>
+
+        <!-- 사용자 설정 -->
+        <div id="inputSection" class="flex flex-col md:flex-row gap-4 mb-8 bg-blue-50/50 p-5 rounded-2xl items-center border border-blue-100/50">
+            <input type="text" id="userName" placeholder="내 이름" class="w-full md:w-1/2 px-5 py-3 border-0 bg-white rounded-xl focus:ring-2 focus:ring-blue-500 outline-none shadow-sm">
+            <div class="flex items-center gap-4 w-full md:w-1/2 justify-center">
+                <span class="text-blue-900 text-sm font-bold">내 컬러:</span>
+                <input type="color" id="userColor" value="#3b82f6" class="w-12 h-12 rounded-xl cursor-pointer border-0 p-0 bg-transparent shadow-sm overflow-hidden">
+            </div>
+        </div>
+
+        <p id="voteError" class="text-red-500 text-sm font-bold mb-4 text-center hidden"></p>
+
+        <!-- 캘린더 -->
+        <div class="mb-8">
+            <div class="grid grid-cols-7 gap-2 text-center font-black text-gray-400 mb-4 text-xs tracking-widest uppercase">
+                <div class="text-red-400">Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div class="text-blue-400">Sat</div>
+            </div>
+            <div id="calendarGrid" class="grid grid-cols-7 gap-3"></div>
+        </div>
+
+        <!-- 하단 액션 버튼 -->
+        <button id="submitBtn" onclick="submitDates()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-black py-5 rounded-2xl transition duration-300 shadow-xl shadow-blue-200 transform active:scale-[0.98] text-lg">내 일정 입력 완료</button>
+
+        <!-- 방장 전용 메뉴 -->
+        <div id="adminPanel" class="hidden mt-8 p-6 bg-purple-50 rounded-3xl border border-purple-100 text-center animate-pulse">
+            <h3 class="text-purple-900 font-black mb-1 flex items-center justify-center gap-2">👑 방장 전용 메뉴</h3>
+            <p class="text-purple-400 text-xs mb-4">원하는 날짜를 클릭한 후 아래 버튼을 눌러 확정하세요</p>
+            <button id="confirmDateBtn" onclick="confirmDate()" disabled class="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-4 px-8 rounded-2xl disabled:opacity-30 disabled:cursor-not-allowed transition shadow-lg">날짜를 먼저 선택하세요</button>
+        </div>
+
+        <div id="toast" class="fixed bottom-12 left-1/2 -translate-x-1/2 bg-gray-900/90 backdrop-blur-md text-white px-8 py-4 rounded-full text-sm font-bold opacity-0 transition-all pointer-events-none z-50 shadow-2xl">초대 코드가 복사되었습니다!</div>
+    </div>
+
+    <!-- 결과 발표 팝업 -->
+    <div id="confirmedModal" class="hidden fixed inset-0 bg-gray-900/60 flex items-center justify-center z-50 p-6 backdrop-blur-md transition-opacity">
+        <div class="bg-white p-10 rounded-[2.5rem] shadow-2xl w-full max-w-sm text-center modal-animate relative border border-gray-100">
+            <div class="text-7xl mb-6">🥳</div>
+            <h3 class="text-3xl font-black text-gray-900 mb-2 tracking-tight">약속 확정!</h3>
+            <p class="text-gray-500 mb-8 leading-relaxed">우리의 약속이 드디어<br><span id="confirmedDateText" class="font-black text-blue-600 text-4xl mt-3 block decoration-blue-200 decoration-8 underline-offset-4 underline">X일</span><br>에 성사되었습니다!</p>
+            <button onclick="closeConfirmedModal()" class="w-full bg-gray-900 hover:bg-black text-white font-black py-4 rounded-2xl shadow-xl transition active:scale-95">신난다!</button>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, getDoc, addDoc, onSnapshot, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // [핵심] 여기에 본인의 Firebase 설정값을 그대로 붙여넣으세요!
+        const myRealFirebaseConfig = {
+            apiKey: "AIzaSyAnvJmknTt4SPWdrKFsbr4Zi1aNERz-7EE",
+            authDomain: "my-meetup-c76ad.firebaseapp.com",
+            projectId: "my-meetup-c76ad",
+            storageBucket: "my-meetup-c76ad.firebasestorage.app",
+            messagingSenderId: "856632028026",
+            appId: "1:856632028026:web:3aa6eac03e2c698b4844c3"
+        };
+
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : myRealFirebaseConfig;
+        if (!firebaseConfig.apiKey || firebaseConfig.apiKey === "YOUR_API_KEY") {
+            document.getElementById('setupNotice').classList.remove('hidden');
+        }
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'final-meetup-release';
+
+        const urlParams = new URLSearchParams(window.location.search);
+        let roomId = urlParams.get('room'); 
+
+        let currentUser = null;
+        let mySelectedDates = [];
+        let allVotes = {};
+        let isSubmitted = false;
+        let roomName = "";
+        let isAdmin = false;
+        let isConfirmed = false;
+        let adminSelectedDate = null;
+        let realtimeUnsubscribe = null;
+        let roomInfoUnsubscribe = null;
+
+        window.onload = async () => {
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    currentUser = user;
+                    if (roomId) loadRoomData();
+                    else document.getElementById('createMode').classList.remove('hidden');
+                } else {
+                    signInAnonymously(auth);
+                }
+            });
+        };
+
+        window.createNewRoom = async () => {
+            const nameInput = document.getElementById('newRoomName');
+            if (!nameInput.value.trim()) return alert("모임 이름을 입력해주세요!");
+            const newId = Math.random().toString(36).substring(2, 10);
+            const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'room_info', newId);
+            try {
+                await setDoc(roomRef, { name: nameInput.value, createdAt: Date.now(), adminId: currentUser.uid, confirmedDate: null });
+                roomId = newId;
+                document.getElementById('createMode').classList.add('hidden');
+                loadRoomData();
+            } catch (e) { alert("방 생성에 실패했습니다. Firebase 보안 규칙을 '테스트 모드'로 설정하셨는지 확인해 주세요!"); }
+        };
+
+        window.joinRoom = () => {
+            const joinInput = document.getElementById('joinRoomId').value.trim();
+            if (!joinInput) return alert("방 코드를 입력하세요!");
+            roomId = joinInput;
+            document.getElementById('createMode').classList.add('hidden');
+            loadRoomData();
+        };
+
+        async function loadRoomData() {
+            const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'room_info', roomId);
+            if (roomInfoUnsubscribe) roomInfoUnsubscribe();
+            roomInfoUnsubscribe = onSnapshot(roomRef, (docSnap) => {
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    roomName = data.name;
+                    isAdmin = (currentUser && currentUser.uid === data.adminId);
+                    document.getElementById('roomTitle').innerText = roomName;
+                    document.getElementById('voteMode').classList.remove('hidden');
+                    if (data.confirmedDate && !isConfirmed) { isConfirmed = true; showConfirmedUI(data.confirmedDate); }
+                    if (isAdmin && isSubmitted && !isConfirmed) document.getElementById('adminPanel').classList.remove('hidden');
+                } else {
+                    alert("방을 찾을 수 없습니다."); goToHome();
+                }
+            });
+            renderCalendar();
+            setupRealtimeListener();
+        }
+
+        function setupRealtimeListener() {
+            if (realtimeUnsubscribe) realtimeUnsubscribe(); 
+            const votesRef = collection(db, 'artifacts', appId, 'public', 'data', `votes_${roomId}`);
+            realtimeUnsubscribe = onSnapshot(votesRef, (snapshot) => {
+                allVotes = {};
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    data.dates.forEach(day => {
+                        if (!allVotes[day]) allVotes[day] = [];
+                        allVotes[day].push({ name: data.name, color: data.color });
+                    });
+                });
+                showResults();
+            });
+        }
+
+        function renderCalendar() {
+            const grid = document.getElementById('calendarGrid');
+            grid.innerHTML = '';
+            for (let i = 0; i < 3; i++) grid.appendChild(document.createElement('div'));
+            for (let day = 1; day <= 30; day++) {
+                const cell = document.createElement('div');
+                cell.id = `day-${day}`;
+                cell.className = "date-cell border border-gray-100 bg-white rounded-2xl p-2 min-h-[100px] flex flex-col items-start shadow-sm";
+                cell.onclick = () => toggleDate(day, cell);
+                const span = document.createElement('span');
+                span.className = "font-black text-gray-300 text-sm mb-1";
+                span.innerText = day;
+                cell.appendChild(span);
+                const area = document.createElement('div');
+                area.className = "flex flex-col gap-1 w-full";
+                area.id = `results-${day}`;
+                cell.appendChild(area);
+                grid.appendChild(cell);
+            }
+        }
+
+        window.toggleDate = (day, cell) => {
+            if (isConfirmed) return;
+            if (isSubmitted && isAdmin) {
+                if (adminSelectedDate) {
+                    const prev = document.getElementById(`day-${adminSelectedDate}`);
+                    if (prev) { prev.classList.remove('ring-4', 'ring-purple-400', 'z-10'); prev.style.borderColor = ''; }
+                }
+                adminSelectedDate = day;
+                cell.classList.add('ring-4', 'ring-purple-400', 'z-10');
+                cell.style.borderColor = '#9333ea';
+                const cBtn = document.getElementById('confirmDateBtn');
+                cBtn.disabled = false; cBtn.innerText = `✨ ${day}일로 최종 확정하기 ✨`;
+                return;
+            }
+            if (isSubmitted) return;
+            const idx = mySelectedDates.indexOf(day);
+            const color = document.getElementById('userColor').value;
+            if (idx === -1) {
+                mySelectedDates.push(day);
+                cell.style.borderColor = color; cell.style.backgroundColor = color + '15';
+                cell.style.borderWidth = '3px'; cell.querySelector('span').style.color = color;
+            } else {
+                mySelectedDates.splice(idx, 1);
+                cell.style.borderColor = ''; cell.style.backgroundColor = '';
+                cell.style.borderWidth = ''; cell.querySelector('span').style.color = '';
+            }
+        };
+
+        window.submitDates = async () => {
+            const name = document.getElementById('userName').value.trim();
+            if (!name || mySelectedDates.length === 0) return alert("이름을 적고 가능한 날짜를 찍어주세요!");
+            const btn = document.getElementById('submitBtn');
+            btn.disabled = true; btn.innerText = "데이터 저장 중...";
+            try {
+                const votesRef = collection(db, 'artifacts', appId, 'public', 'data', `votes_${roomId}`);
+                await addDoc(votesRef, { name, color: document.getElementById('userColor').value, dates: mySelectedDates, timestamp: Date.now() });
+                isSubmitted = true;
+                document.getElementById('inputSection').style.opacity = "0.5";
+                document.getElementById('inputSection').style.pointerEvents = "none";
+                btn.innerText = "참여 완료! 실시간 결과를 확인하세요";
+                btn.classList.replace('bg-blue-600', 'bg-green-500');
+                showResults();
+            } catch (e) { btn.disabled = false; btn.innerText = "저장 실패 (재시도)"; }
+        };
+
+        window.confirmDate = async () => {
+            if (!adminSelectedDate || !isAdmin) return;
+            if (!confirm(`${adminSelectedDate}일로 확정하시겠습니까? 모두에게 알림이 전송됩니다.`)) return;
+            const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'room_info', roomId);
+            try { await updateDoc(roomRef, { confirmedDate: adminSelectedDate }); } catch (e) { alert("확정 처리에 실패했습니다."); }
+        };
+
+        function showConfirmedUI(day) {
+            document.getElementById('confirmedDateText').innerText = `${day}일`;
+            document.getElementById('confirmedModal').classList.remove('hidden');
+            document.getElementById('adminPanel').classList.add('hidden');
+            document.getElementById('submitBtn').classList.add('hidden');
+            showResults(day);
+        }
+
+        window.closeConfirmedModal = () => document.getElementById('confirmedModal').classList.add('hidden');
+
+        function showResults(confDay = null) {
+            let max = 0;
+            for (let d = 1; d <= 30; d++) if (allVotes[d]?.length > max) max = allVotes[d].length;
+            for (let d = 1; d <= 30; d++) {
+                const cell = document.getElementById(`day-${d}`);
+                if (!cell) continue;
+                const area = document.getElementById(`results-${d}`);
+                const span = cell.querySelector('span');
+                area.innerHTML = '';
+                cell.style.borderColor = ''; cell.style.backgroundColor = ''; cell.style.borderWidth = '';
+                cell.classList.remove('bg-yellow-50', 'border-yellow-400', 'bg-blue-50', 'border-blue-500', 'ring-4', 'opacity-30', 'ring-blue-200');
+                span.innerText = d;
+                if (isConfirmed) {
+                    if (d === confDay) { cell.classList.add('bg-blue-50', 'border-blue-500', 'ring-4', 'ring-blue-200'); span.innerHTML = `${d} <span class="crown-icon">👑</span>`; span.classList.add('text-blue-600'); }
+                    else cell.classList.add('opacity-30');
+                } else if (allVotes[d]?.length === max && max >= 2) {
+                    cell.classList.add('bg-yellow-50', 'border-yellow-400'); span.innerHTML = `${d} 👑`; span.classList.add('text-yellow-600');
+                } else {
+                    span.classList.remove('text-blue-600', 'text-yellow-600');
+                    span.classList.add(isSubmitted ? 'text-gray-800' : 'text-gray-300');
+                }
+                allVotes[d]?.forEach(v => {
+                    const t = document.createElement('div');
+                    t.className = "text-[9px] text-white px-1.5 py-0.5 rounded-lg shadow-sm truncate w-full text-center font-black";
+                    t.style.backgroundColor = v.color; t.innerText = v.name; area.appendChild(t);
+                });
+            }
+        }
+
+        window.copyInviteCode = () => {
+            const txt = `[우리 언제 만나?]\n약속 방 초대 코드: ${roomId}`;
+            const t = document.createElement("textarea"); t.value = txt; document.body.appendChild(t);
+            t.select(); document.execCommand('copy'); document.body.removeChild(t);
+            const toast = document.getElementById('toast'); toast.style.opacity = '1'; setTimeout(() => toast.style.opacity = '0', 2000);
+        };
+
+        window.goToHome = () => { if(confirm('홈으로 돌아갈까요? 투표 중인 데이터는 저장되지 않을 수 있습니다.')) window.location.href = window.location.origin + window.location.pathname; };
+    </script>
+</body>
+</html>
